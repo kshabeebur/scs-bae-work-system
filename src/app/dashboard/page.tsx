@@ -1,11 +1,11 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import EmployeeView from "./EmployeeView";
 import OwnerView from "./OwnerView";
-import { Building2, LogOut, UserCircle } from "lucide-react";
+import { Building2, KeyRound, LogOut, UserCircle, Users, X, CheckCircle2 } from "lucide-react";
 
 export interface UserProfile {
   id: string;
@@ -18,6 +18,21 @@ export default function DashboardPage() {
   const router = useRouter();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Self Password Modal State
+  const [showPassModal, setShowPassModal] = useState(false);
+  const [newSelfPassword, setNewSelfPassword] = useState("");
+  const [confirmSelfPassword, setConfirmSelfPassword] = useState("");
+  const [passStatus, setPassStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [savingPass, setSavingPass] = useState(false);
+
+  // Owner Manage Employees Modal State
+  const [showManageModal, setShowManageModal] = useState(false);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [editNames, setEditNames] = useState<Record<string, string>>({});
+  const [editPasswords, setEditPasswords] = useState<Record<string, string>>({});
+  const [manageStatus, setManageStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [savingUserId, setSavingUserId] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadUser() {
@@ -52,6 +67,108 @@ export default function DashboardPage() {
     router.replace("/");
   };
 
+  const openManageEmployees = async () => {
+    setManageStatus(null);
+    setShowManageModal(true);
+    const { data } = await supabase
+      .from("profiles")
+      .select("*")
+      .order("user_id", { ascending: true });
+
+    if (data) {
+      const list = data as UserProfile[];
+      setAllUsers(list);
+      const namesMap: Record<string, string> = {};
+      list.forEach((u) => {
+        namesMap[u.id] = u.full_name;
+      });
+      setEditNames(namesMap);
+      setEditPasswords({});
+    }
+  };
+
+  const handleSelfPasswordUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    setPassStatus(null);
+
+    if (newSelfPassword.length < 6) {
+      setPassStatus({ type: "error", text: "Password must be at least 6 characters." });
+      return;
+    }
+    if (newSelfPassword !== confirmSelfPassword) {
+      setPassStatus({ type: "error", text: "Passwords do not match." });
+      return;
+    }
+
+    setSavingPass(true);
+    const { data: { session } } = await supabase.auth.getSession();
+
+    const res = await fetch("/api/admin/update-user", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session?.access_token}`,
+      },
+      body: JSON.stringify({
+        targetUserId: profile.id,
+        newPassword: newSelfPassword,
+      }),
+    });
+
+    const result = await res.json();
+    setSavingPass(false);
+
+    if (!res.ok) {
+      setPassStatus({ type: "error", text: result.error || "Failed to update password." });
+    } else {
+      setPassStatus({ type: "success", text: "Password updated successfully!" });
+      setNewSelfPassword("");
+      setConfirmSelfPassword("");
+    }
+  };
+
+  const handleAdminSaveUser = async (targetUser: UserProfile) => {
+    setManageStatus(null);
+    setSavingUserId(targetUser.id);
+    const { data: { session } } = await supabase.auth.getSession();
+
+    const updatedName = editNames[targetUser.id]?.trim();
+    const updatedPass = editPasswords[targetUser.id]?.trim();
+
+    const res = await fetch("/api/admin/update-user", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session?.access_token}`,
+      },
+      body: JSON.stringify({
+        targetUserId: targetUser.id,
+        newFullName: updatedName,
+        newPassword: updatedPass || undefined,
+      }),
+    });
+
+    const result = await res.json();
+    setSavingUserId(null);
+
+    if (!res.ok) {
+      setManageStatus({ type: "error", text: result.error || "Update failed." });
+    } else {
+      setManageStatus({
+        type: "success",
+        text: `Updated ${targetUser.user_id} (${updatedName}) successfully!`,
+      });
+      setEditPasswords((prev) => ({ ...prev, [targetUser.id]: "" }));
+      if (profile && targetUser.id === profile.id && updatedName) {
+        setProfile({ ...profile, full_name: updatedName });
+      }
+      setAllUsers((prev) =>
+        prev.map((u) => (u.id === targetUser.id && updatedName ? { ...u, full_name: updatedName } : u))
+      );
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
@@ -80,7 +197,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-3">
             <div className="flex items-center gap-2 bg-navy-800 px-3 py-1.5 rounded-lg border border-blue-800/60">
               <UserCircle className="w-4 h-4 text-blue-300" />
               <span className="text-xs sm:text-sm font-medium">
@@ -90,6 +207,31 @@ export default function DashboardPage() {
                 </span>
               </span>
             </div>
+
+            {profile.role === "owner" && (
+              <button
+                onClick={openManageEmployees}
+                className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium px-3 py-2 rounded-lg transition-colors"
+                title="Edit employee names and passwords"
+              >
+                <Users className="w-4 h-4" />
+                <span className="hidden sm:inline">Manage Users</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => {
+                setPassStatus(null);
+                setNewSelfPassword("");
+                setConfirmSelfPassword("");
+                setShowPassModal(true);
+              }}
+              className="flex items-center gap-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs sm:text-sm font-medium px-3 py-2 rounded-lg transition-colors"
+              title="Change your password"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span className="hidden sm:inline">Password</span>
+            </button>
 
             <button
               onClick={handleLogout}
@@ -109,6 +251,170 @@ export default function DashboardPage() {
           <EmployeeView profile={profile} />
         )}
       </main>
+
+      {/* Change Own Password Modal */}
+      {showPassModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-slate-900">
+                Change Password ({profile.user_id})
+              </h3>
+              <button
+                onClick={() => setShowPassModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {passStatus && (
+              <div
+                className={`mb-4 p-3 rounded-lg text-sm font-medium ${
+                  passStatus.type === "success"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    : "bg-red-50 text-red-700 border border-red-200"
+                }`}
+              >
+                {passStatus.text}
+              </div>
+            )}
+
+            <form onSubmit={handleSelfPasswordUpdate} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newSelfPassword}
+                  onChange={(e) => setNewSelfPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmSelfPassword}
+                  onChange={(e) => setConfirmSelfPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPassModal(false)}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPass}
+                  className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
+                >
+                  {savingPass ? "Saving..." : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Owner Manage Users Modal */}
+      {showManageModal && profile.role === "owner" && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full p-6 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Manage Employee Names &amp; Passwords
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Update display names or set a new password (leave password blank to keep current).
+                </p>
+              </div>
+              <button
+                onClick={() => setShowManageModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {manageStatus && (
+              <div
+                className={`mb-4 p-3 rounded-lg text-sm font-medium flex items-center gap-2 ${
+                  manageStatus.type === "success"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    : "bg-red-50 text-red-700 border border-red-200"
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{manageStatus.text}</span>
+              </div>
+            )}
+
+            <div className="overflow-y-auto space-y-3 pr-1">
+              {allUsers.map((u) => (
+                <div
+                  key={u.id}
+                  className="p-3.5 border border-slate-200 rounded-xl bg-slate-50 flex flex-col sm:flex-row sm:items-center gap-3"
+                >
+                  <div className="min-w-[110px]">
+                    <span className="inline-block font-bold text-sm text-navy-900">
+                      {u.user_id}
+                    </span>
+                    <span className="block text-[11px] uppercase tracking-wider text-slate-500">
+                      {u.role}
+                    </span>
+                  </div>
+
+                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={editNames[u.id] ?? u.full_name}
+                      onChange={(e) =>
+                        setEditNames((prev) => ({ ...prev, [u.id]: e.target.value }))
+                      }
+                      placeholder="Full Name"
+                      className="px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                    />
+                    <input
+                      type="password"
+                      value={editPasswords[u.id] ?? ""}
+                      onChange={(e) =>
+                        setEditPasswords((prev) => ({ ...prev, [u.id]: e.target.value }))
+                      }
+                      placeholder="New Password (optional)"
+                      className="px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <button
+                    onClick={() => handleAdminSaveUser(u)}
+                    disabled={savingUserId === u.id}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50 shrink-0"
+                  >
+                    {savingUserId === u.id ? "Saving..." : "Save"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
