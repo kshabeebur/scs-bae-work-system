@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { supabase } from "@/lib/supabaseClient";
@@ -17,18 +17,11 @@ import {
   RefreshCw,
 } from "lucide-react";
 
-const EMPLOYEE_SECTIONS = [
-  { id: "EMP001", label: "Employee 1 – EMP001" },
-  { id: "EMP002", label: "Employee 2 – EMP002" },
-  { id: "EMP003", label: "Employee 3 – EMP003" },
-  { id: "EMP004", label: "Employee 4 – EMP004" },
-  { id: "EMP005", label: "Employee 5 – EMP005" },
-];
-
 type PeriodFilter = "all" | "daily" | "weekly" | "monthly" | "specific" | "range";
 
 export default function OwnerView({ profile }: { profile: UserProfile }) {
-  const [selectedEmpId, setSelectedEmpId] = useState<string>("EMP001");
+  const [employees, setEmployees] = useState<UserProfile[]>([]);
+  const [selectedEmpId, setSelectedEmpId] = useState<string>("");
   const [reports, setReports] = useState<WorkReport[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -41,12 +34,38 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
+  // Fetch live employee list from profiles table
+  const fetchEmployees = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("role", "employee")
+      .order("created_at", { ascending: true });
+
+    if (!error && data && data.length > 0) {
+      const empList = data as UserProfile[];
+      setEmployees(empList);
+      setSelectedEmpId((prev) =>
+        prev && empList.some((e) => e.id === prev) ? prev : empList[0].id
+      );
+    } else {
+      setEmployees([]);
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchEmployees();
+  }, [fetchEmployees]);
+
+  // Fetch reports for the selected employee using their UUID (employee_uuid)
   const fetchEmployeeReports = useCallback(async () => {
+    if (!selectedEmpId) return;
     setLoading(true);
     const { data, error } = await supabase
       .from("work_reports")
       .select("*")
-      .eq("employee_user_id", selectedEmpId)
+      .eq("employee_uuid", selectedEmpId)
       .order("report_date", { ascending: false })
       .order("created_at", { ascending: false });
 
@@ -61,6 +80,17 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
   useEffect(() => {
     fetchEmployeeReports();
   }, [fetchEmployeeReports]);
+
+  const activeEmployee = useMemo(
+    () => employees.find((e) => e.id === selectedEmpId),
+    [employees, selectedEmpId]
+  );
+
+  const activeEmployeeLabel = activeEmployee
+    ? activeEmployee.full_name === activeEmployee.user_id
+      ? activeEmployee.user_id
+      : `${activeEmployee.full_name} – ${activeEmployee.user_id}`
+    : "Employee";
 
   const filteredReports = useMemo(() => {
     const today = new Date();
@@ -112,6 +142,7 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
     }
 
     const headers = [
+      "Employee Name",
       "Employee ID",
       "Date",
       "Work Title",
@@ -125,9 +156,13 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
       return `"${clean}"`;
     };
 
+    const empName = activeEmployee?.full_name || "";
+    const empCode = activeEmployee?.user_id || "";
+
     const rows = filteredReports.map((r) =>
       [
-        escapeCSV(r.employee_user_id),
+        escapeCSV(empName),
+        escapeCSV(empCode || r.employee_user_id),
         escapeCSV(r.report_date),
         escapeCSV(r.work_title),
         escapeCSV(r.work_description),
@@ -142,7 +177,7 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
 
     const link = document.createElement("a");
     link.href = url;
-    link.download = `SCS_BAE_${selectedEmpId}_Work_Reports_${new Date()
+    link.download = `SCS_BAE_${empCode || "Employee"}_Work_Reports_${new Date()
       .toISOString()
       .slice(0, 10)}.csv`;
     document.body.appendChild(link);
@@ -151,8 +186,10 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
     URL.revokeObjectURL(url);
   };
 
-  const activeEmployeeLabel =
-    EMPLOYEE_SECTIONS.find((e) => e.id === selectedEmpId)?.label || selectedEmpId;
+  const handleRefresh = async () => {
+    await fetchEmployees();
+    await fetchEmployeeReports();
+  };
 
   return (
     <div className="space-y-6">
@@ -177,8 +214,12 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
           <Users className="w-3.5 h-3.5" /> Select Employee Section (Separated Records)
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-          {EMPLOYEE_SECTIONS.map((emp) => {
+          {employees.map((emp) => {
             const isActive = selectedEmpId === emp.id;
+            const displayLabel =
+              emp.full_name === emp.user_id
+                ? emp.user_id
+                : `${emp.full_name} – ${emp.user_id}`;
             return (
               <button
                 key={emp.id}
@@ -189,7 +230,7 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
                     : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50 hover:border-blue-300"
                 }`}
               >
-                <div className="truncate">{emp.label}</div>
+                <div className="truncate">{displayLabel}</div>
                 <div
                   className={`text-xs font-normal mt-0.5 ${
                     isActive ? "text-blue-300" : "text-slate-400"
@@ -211,7 +252,7 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
 
         <div className="flex items-center gap-2.5">
           <button
-            onClick={fetchEmployeeReports}
+            onClick={handleRefresh}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg"
           >
             <RefreshCw className="w-4 h-4" /> Refresh
@@ -332,7 +373,7 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={`Search ${selectedEmpId}'s reports by work title...`}
+              placeholder={`Search ${activeEmployee?.user_id || "employee"}'s reports by work title...`}
               className="w-full pl-10 pr-4 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 outline-none"
             />
           </div>
@@ -364,7 +405,7 @@ export default function OwnerView({ profile }: { profile: UserProfile }) {
 
         {loading ? (
           <div className="p-10 text-center text-slate-500">
-            Loading {selectedEmpId}&apos;s reports...
+            Loading {activeEmployee?.user_id || "employee"}&apos;s reports...
           </div>
         ) : filteredReports.length === 0 ? (
           <div className="p-10 text-center text-slate-500">
