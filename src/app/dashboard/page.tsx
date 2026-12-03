@@ -5,7 +5,16 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import EmployeeView from "./EmployeeView";
 import OwnerView from "./OwnerView";
-import { Building2, KeyRound, LogOut, UserCircle, Users, X, CheckCircle2 } from "lucide-react";
+import {
+  Building2,
+  KeyRound,
+  LogOut,
+  UserCircle,
+  Users,
+  X,
+  CheckCircle2,
+  UserPlus,
+} from "lucide-react";
 
 export interface UserProfile {
   id: string;
@@ -33,6 +42,12 @@ export default function DashboardPage() {
   const [editPasswords, setEditPasswords] = useState<Record<string, string>>({});
   const [manageStatus, setManageStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
+
+  // Add New Employee State
+  const [newEmpUserId, setNewEmpUserId] = useState("");
+  const [newEmpFullName, setNewEmpFullName] = useState("");
+  const [newEmpPassword, setNewEmpPassword] = useState("");
+  const [creatingEmp, setCreatingEmp] = useState(false);
 
   useEffect(() => {
     async function loadUser() {
@@ -69,11 +84,15 @@ export default function DashboardPage() {
 
   const openManageEmployees = async () => {
     setManageStatus(null);
+    setNewEmpUserId("");
+    setNewEmpFullName("");
+    setNewEmpPassword("");
     setShowManageModal(true);
+
     const { data } = await supabase
       .from("profiles")
       .select("*")
-      .order("user_id", { ascending: true });
+      .order("created_at", { ascending: true });
 
     if (data) {
       const list = data as UserProfile[];
@@ -84,6 +103,45 @@ export default function DashboardPage() {
       });
       setEditNames(namesMap);
       setEditPasswords({});
+    }
+  };
+
+  const handleCreateEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setManageStatus(null);
+    setCreatingEmp(true);
+
+    const { data: { session } } = await supabase.auth.getSession();
+
+    const res = await fetch("/api/admin/create-user", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session?.access_token}`,
+      },
+      body: JSON.stringify({
+        userId: newEmpUserId,
+        fullName: newEmpFullName,
+        password: newEmpPassword,
+      }),
+    });
+
+    const result = await res.json();
+    setCreatingEmp(false);
+
+    if (!res.ok) {
+      setManageStatus({ type: "error", text: result.error || "Failed to create employee." });
+    } else {
+      const created: UserProfile = result.profile;
+      setAllUsers((prev) => [...prev, created]);
+      setEditNames((prev) => ({ ...prev, [created.id]: created.full_name }));
+      setNewEmpUserId("");
+      setNewEmpFullName("");
+      setNewEmpPassword("");
+      setManageStatus({
+        type: "success",
+        text: `Employee ${created.full_name} (${created.user_id}) created! Refresh the dashboard to see their tab.`,
+      });
     }
   };
 
@@ -212,7 +270,7 @@ export default function DashboardPage() {
               <button
                 onClick={openManageEmployees}
                 className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium px-3 py-2 rounded-lg transition-colors"
-                title="Edit employee names and passwords"
+                title="Add or edit employees"
               >
                 <Users className="w-4 h-4" />
                 <span className="hidden sm:inline">Manage Users</span>
@@ -335,14 +393,14 @@ export default function DashboardPage() {
       {/* Owner Manage Users Modal */}
       {showManageModal && profile.role === "owner" && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full p-6 max-h-[85vh] flex flex-col">
+          <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full p-6 max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  Manage Employee Names &amp; Passwords
+                  Manage Employees &amp; Login Accounts
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Update display names or set a new password (leave password blank to keep current).
+                  Create new employee logins or update existing employee names and passwords.
                 </p>
               </div>
               <button
@@ -366,7 +424,61 @@ export default function DashboardPage() {
               </div>
             )}
 
-            <div className="overflow-y-auto space-y-3 pr-1">
+            {/* Add New Employee Section */}
+            <form
+              onSubmit={handleCreateEmployee}
+              className="mb-5 p-4 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3"
+            >
+              <div className="flex items-center gap-1.5 text-sm font-bold text-navy-900">
+                <UserPlus className="w-4 h-4 text-blue-600" />
+                <span>Add New Employee</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  value={newEmpUserId}
+                  onChange={(e) => setNewEmpUserId(e.target.value.toUpperCase())}
+                  placeholder="Login User ID (e.g. EMP006)"
+                  className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  required
+                  value={newEmpFullName}
+                  onChange={(e) => setNewEmpFullName(e.target.value)}
+                  placeholder="Employee Full Name"
+                  className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newEmpPassword}
+                  onChange={(e) => setNewEmpPassword(e.target.value)}
+                  placeholder="Password (min 6 chars)"
+                  className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={creatingEmp}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-navy-900 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+                >
+                  {creatingEmp ? "Creating..." : "+ Create Employee Account"}
+                </button>
+              </div>
+            </form>
+
+            {/* Existing Employees List */}
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+              Existing Accounts ({allUsers.length})
+            </div>
+
+            <div className="overflow-y-auto space-y-2.5 pr-1">
               {allUsers.map((u) => (
                 <div
                   key={u.id}
